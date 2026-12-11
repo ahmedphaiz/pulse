@@ -97,6 +97,16 @@ header.top .sub .pre{margin-right:4px}
 .ring .c b{font-size:min(var(--t-title),27px);font-weight:700;display:block;letter-spacing:-.02em}
 .ring .c span{font-size:min(var(--t-caption),13px);color:var(--mu);display:block;line-height:1.2}
 .ministats{flex:1;display:grid;gap:12px}
+.tris{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tri{display:flex;flex-direction:column;align-items:center;background:none;border:0;color:inherit;font:inherit;padding:4px 0;cursor:pointer;min-width:0}
+.tri:active{opacity:.6}
+.tring{position:relative;width:96px;height:96px;max-width:100%}
+.tring svg{transform:rotate(-90deg);display:block;width:100%;height:auto}
+.tring .c{position:absolute;inset:0;display:grid;place-items:center;align-content:center;text-align:center}
+.tring .c b{font-size:min(var(--t-headline),19px);font-weight:700;letter-spacing:-.01em;line-height:1.1}
+.tring .c span{font-size:var(--t-caption);color:var(--mu);line-height:1}
+.tri .tl{margin-top:8px;font-size:var(--t-footnote);font-weight:600}
+.tri .tg{font-size:var(--t-caption);color:var(--mu)}
 .rings{flex:none;width:148px;height:148px}
 .rings svg{transform:rotate(-90deg);display:block}
 .rlegend{flex:1;min-width:0;display:grid;gap:4px}
@@ -602,7 +612,7 @@ function weightChart(ws,days){
 // Three concentric rings, outer to inner: [{p,color}]
 function rings3(v,size=148,sw=13,gap=3){const c0=size/2;return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">`+v.map((x,i)=>{const r=(size-sw)/2-i*(sw+gap),c=2*Math.PI*r,p=Math.max(0,Math.min(1,x.p||0));
  return `<circle cx="${c0}" cy="${c0}" r="${r}" fill="none" style="stroke:color-mix(in srgb,${x.color} 20%,var(--s1))" stroke-width="${sw}"/>`+(p>0.005?`<circle cx="${c0}" cy="${c0}" r="${r}" fill="none" style="stroke:${x.color};transition:stroke-dashoffset .8s" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-p)}"/>`:'')}).join('')+'</svg>'}
-function ring(p,color,size=132,sw=12){const r=(size-sw)/2,c=2*Math.PI*r;return `<svg width="${size}" height="${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" style="stroke:var(--s3)" stroke-width="${sw}"/><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" style="stroke:${color}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-Math.min(1,p))}" style="transition:stroke-dashoffset .8s"/></svg>`}
+function ring(p,color,size=132,sw=12){const r=(size-sw)/2,c=2*Math.PI*r;return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" style="stroke:var(--s3)" stroke-width="${sw}"/><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" style="stroke:${color}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c*(1-Math.min(1,p))}" style="transition:stroke-dashoffset .8s"/></svg>`}
 const kgToU=kg=>S.settings.unit==='lb'?kg*2.20462:kg;
 const uToKg=v=>S.settings.unit==='lb'?v/2.20462:v;
 
@@ -652,12 +662,12 @@ function vToday(){
   <div class="d">${dur(x.min)} · avg ${x.avg} bpm · peak ${x.peak} · ~${x.kcal} kcal. Not logged yet.</div>
   <div class="row" style="gap:8px"><button class="btn sm primary" data-a="logdet" data-s="${x.start}" data-e="${x.end}" data-k="${x.kcal}">Log it</button><button class="btn sm ghost" data-a="dismiss" data-s="${x.start}">Not a workout</button></div></div></div>`});
  const stT=todayStrain(),slp=h.sleep&&dkey(h.sleep.end)===today?h.sleep:null,slGoal=(+s.sleepGoal||8)*60,stTarget=+s.strainTarget||12;
- html+=`<div class="card"><div class="ringwrap"><div class="rings tap" data-a="strain" role="img" aria-label="Strain ${fmtStrain(stT.strain)} of ${stTarget}, ${fmtN(steps)} of ${fmtN(s.stepGoal)} steps, sleep ${slp?dur(slp.minutes):'no data'} of ${s.sleepGoal||8} hours">${rings3([{p:(stT.strain||0)/stTarget,color:'var(--strain)'},{p:steps/s.stepGoal,color:'var(--acc)'},{p:slp?slp.minutes/slGoal:0,color:'var(--sl)'}])}</div>
-  <div class="rlegend">
-   <button class="rl" data-a="strain"><i style="background:var(--strain)"></i><span class="l">Strain</span><b class="num">${fmtStrain(stT.strain)}<small>/ ${stTarget}</small></b></button>
-   <button class="rl" data-a="steps"><i style="background:var(--acc)"></i><span class="l">Steps</span><b class="num">${fmtN(steps)}<small>/ ${fmtN(s.stepGoal)}</small></b></button>
-   <button class="rl" data-a="sleep"><i style="background:var(--sl)"></i><span class="l">Sleep</span><b class="num">${slp?dur(slp.minutes):'--'}<small>/ ${s.sleepGoal||8}h</small></b></button>
-  </div></div>
+ const one=(act,p,color,val,unit,label,goal)=>`<button class="tri" data-a="${act}" aria-label="${label} ${val}${unit?' '+unit:''}, goal ${goal}"><div class="tring">${ring(p,color,96,9)}<div class="c"><b class="num">${val}</b>${unit?`<span>${unit}</span>`:''}</div></div><div class="tl">${label}</div><div class="tg">of ${goal}</div></button>`;
+ html+=`<div class="card"><div class="tris">
+  ${one('strain',(stT.strain||0)/stTarget,'var(--strain)',fmtStrain(stT.strain),'','Strain',stTarget)}
+  ${one('steps',steps/s.stepGoal,'var(--acc)',fmtN(steps),'','Steps',fmtN(s.stepGoal))}
+  ${one('sleep',slp?slp.minutes/slGoal:0,'var(--sl)',slp?`${Math.floor(slp.minutes/60)}:${pad(slp.minutes%60)}`:'--',slp?'h':'','Sleep',(s.sleepGoal||8)+'h')}
+ </div>
   <div class="inl ringfoot"><button class="link" data-a="kcal"><b class="num">${fmtN(actK)}</b> active kcal</button><button class="link" data-a="tab" data-t="workouts"><b class="num">${Math.round(exMin)}</b> min exercise</button><button class="link" data-a="hr"><b class="num" style="color:${lastHR?zoneOf(lastHR.bpm).c:'inherit'}">${lastHR?lastHR.bpm:'--'}</b> bpm, resting ${restHR()}</button></div></div>`;
  html+=`<div class="card tap" data-a="hr"><h3>Heart rate today <span class="pill hr">${lastHR?'Last '+fmtT(lastHR.t):'No data yet'}</span></h3>${hrChart(h.hr||[],[...sessions,...allWorkouts()],th)}
   ${zoneLegend()}<div class="tiny muted" style="margin-top:6px">Tap for details · line colour = heart-rate zone (max ${maxHR()} bpm)</div></div>`;
