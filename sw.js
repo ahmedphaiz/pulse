@@ -1,6 +1,6 @@
 // Pulse service worker: caches the app shell so it opens offline.
 // Health data and AI calls always go to the network.
-const CACHE = 'pulse-v1';
+const CACHE = 'pulse-v2';
 const SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
