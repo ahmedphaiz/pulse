@@ -407,6 +407,7 @@ function demoHealth(){
  const w=[];let base=78.6;for(let i=60;i>=0;i-=1){if(r()<.55){base+=(-0.04+(r()-.5)*.35);w.push({t:+addDays(t0,-i)+7.2*3600e3,kg:+base.toFixed(1),source:'fitbit'})}}
  const days={},nights={};for(let i=1;i<=13;i++){const d=dkey(addDays(t0,-i));const tr=[38,96,22,128,61,84,30,110,45,70,25,102,58][i-1];days[d]={T:tr,strain:Math.round(strainOf(tr)*10)/10,z13:[22,48,10,35,30,52,12,40,25,30,8,45,28][i-1],z45:[0,14,0,30,4,6,0,22,2,8,0,18,3][i-1]};
   const bed=+addDays(t0,-i+1)-(30+Math.round(r()*55))*60e3,m=380+Math.round(r()*95);nights[dkey(addDays(t0,-i+1))]={minutes:m,start:bed,end:bed+(m+25)*60e3}}
+ for(let i=14;i<=89;i++){const tr=Math.round(12+r()*r()*230);days[dkey(addDays(t0,-i))]={T:tr,strain:Math.round(strainOf(tr)*10)/10,z13:Math.round(tr*.4),z45:Math.round(tr*.08)}}
  nights[dkey(t0)]={minutes:412,start:+t0-37*60e3,end:+t0+6.4*3600e3};
  return {demo:true,days,nights,hr,steps7,exercises:ex,sleep:{minutes:412,start:+t0-37*60e3,end:+t0+6.4*3600e3,deep:68,rem:91,light:224,awake:29},restingHR:58,vo2Hist:(()=>{const o=[];let v=51.8;for(let i=88;i>=0;i-=3){v+=(r()-.38)*.4;o.push({date:dkey(addDays(t0,-i)),v:Math.round(v*10)/10,level:'GOOD',est:false})}return o})(),weights:w,activeKcal7:steps7.map(s=>Math.round(s.steps*.045)),fetched:Date.now()};
 }
@@ -771,7 +772,7 @@ Profile: ${s.name||'user'}, age ${s.age}, ${s.sex}, height ${s.heightCm} cm, goa
 Device: Fitbit Air (screenless tracker). ${s.demo?'NOTE: currently DEMO data, not real.':''}
 Steps last 7 days: ${(h.steps7||[]).map(x=>`${x.date}: ${x.steps}`).join('; ')}
 Resting HR: ${restHR()} bpm. Workout HR zone threshold: ${hrThreshold()} bpm.
-Strain (0-21, WHOOP-style estimate) last 7 days: ${strainWeek().map(x=>`${x.date}: ${x.strain==null?'n/a':x.strain.toFixed(1)}`).join('; ')}. Daily target ${s.strainTarget||12}. Zone minutes this week: ${(z=>`${z.z13} moderate, ${z.z45} hard`)(weekZones())}.
+Strain 30-day average: ${(k=>k.length?(k.reduce((a,x)=>a+x.strain,0)/k.length).toFixed(1)+` over ${k.length} days`:'n/a')(strainHist(30).filter(x=>x.strain!=null))}. Strain (0-21, WHOOP-style estimate) last 7 days: ${strainWeek().map(x=>`${x.date}: ${x.strain==null?'n/a':x.strain.toFixed(1)}`).join('; ')}. Daily target ${s.strainTarget||12}. Zone minutes this week: ${(z=>`${z.z13} moderate, ${z.z45} hard`)(weekZones())}.
 Body age (estimate): ${(b=>b.ready?`${b.value.toFixed(1)} vs real age ${b.age}; VO2max ${Math.round(b.vo2)}; contributions: ${b.items.filter(i=>i.ok).map(i=>`${i.label} ${i.yrs>0?'+':''}${i.yrs}y (${i.value})`).join(', ')}`:'not enough data')(bodyAge())}.
 VO2 max: ${(o=>o.value?`${fmtVO2(o.value)} ml/kg/min (${o.src==='fitbit'?'Fitbit Cardio Fitness Score'+(o.rough?', estimate range':''):'Pulse estimate from heart rate'}), level ${o.levelName}, average for age ${Math.round(o.norm)}, fitness age ${Math.round(o.fa)}${o.hist.length>1?`; 90-day trend ${o.hist[0].v} to ${o.hist[o.hist.length-1].v}`:''}`:'unknown')(vo2Now())}.
 Last sleep: ${h.sleep?`${dur(h.sleep.minutes)} asleep (${fmtT(h.sleep.start)}–${fmtT(h.sleep.end)}), deep ${h.sleep.deep||'?'}m, REM ${h.sleep.rem||'?'}m, awake ${h.sleep.awake||'?'}m`:'unknown'}
@@ -1111,6 +1112,59 @@ let _st=null;
 function todayStrain(){const pts=dayHR(new Date()),k=pts.length+':'+(pts.length?pts[pts.length-1].t:0)+':'+restHR()+':'+maxHR()+S.settings.sex;
  if(_st&&_st.k===k)return _st; const r=trimpOf(pts);return _st={k,...r,strain:pts.length?strainOf(r.T):null,n:pts.length}}
 function workoutStrain(pts,t0,t1){const r=trimpOf(pts,t0,t1);return strainOf(r.T)}
+// Strain for the last n days, oldest first: today live, earlier days from saved history
+function strainHist(n){const h=H(),t=dkey(new Date()),src=h.demo?h.days:S.days||{};return [...Array(n)].map((_,i)=>{const d=dkey(addDays(new Date(),i-(n-1)));
+ if(d===t)return{date:d,strain:todayStrain().strain};const v=src[d];return{date:d,strain:v&&v.strain!=null?v.strain:null}})}
+// Fill in days Pulse wasn't opened, by downloading that day's heart rate from Google Health (3 days at a time)
+let strainFilling=false;
+async function fillStrain(n,onProg){
+ if(S.settings.demo||!S.settings.connected||strainFilling)return 0; if(!(await ensureToken()))return 0;
+ S.days=S.days||{};const miss=[];for(let i=1;i<n;i++){const d=dkey(addDays(new Date(),-i)),v=S.days[d];if(!v||(v.strain==null&&!v.noHR))miss.push(d)}
+ if(!miss.length)return 0; strainFilling=true;let done=0;
+ const one=async d=>{const t0=+new Date(d+'T00:00'),t1=+new Date(dkey(addDays(new Date(d+'T12:00'),1))+'T00:00');
+  let pts;try{pts=await listAll('heart-rate',`heart_rate.sample_time.physical_time >= "${new Date(t0).toISOString()}" AND heart_rate.sample_time.physical_time < "${new Date(t1).toISOString()}"`,60000)}catch(e){done++;onProg&&onProg(done,miss.length);return}
+  const g=pts.map(p=>({t:Date.parse(p.heartRate.sampleTime.physicalTime),bpm:+p.heartRate.beatsPerMinute})).filter(x=>x.t>=t0&&x.t<t1&&x.bpm);
+  S.workouts.forEach(w=>{if(w.hr&&w.end>t0&&w.start<t1)w.hr.forEach(([t,b])=>{if(t>=t0&&t<t1&&!g.some(x=>Math.abs(x.t-t)<120e3))g.push({t,bpm:b})})});
+  g.sort((a,b)=>a.t-b.t);const r=trimpOf(g);
+  S.days[d]={...(S.days[d]||{}),T:Math.round(r.T*10)/10,z13:Math.round(r.z13),z45:Math.round(r.z45),strain:g.length?Math.round(strainOf(r.T)*10)/10:null,noHR:!g.length};
+  done++;onProg&&onProg(done,miss.length)};
+ try{for(let i=0;i<miss.length;i+=3)await Promise.all(miss.slice(i,i+3).map(one))}finally{strainFilling=false;save()}
+ return miss.length;
+}
+function strainHistChart(list,tgt){
+ const W=chartW(),Hh=150,pb=20,n=list.length,bw=W/n,max=21;
+ const y=v=>(Hh-pb)-(v/max)*(Hh-pb-6);
+ const bars=list.map((x,i)=>{const v=x.strain,cx=(i+.5)*bw,h=v==null?0:Math.max(2,(v/max)*(Hh-pb-6));
+  return `<g data-a="day" data-d="${x.date}" class="tap"><rect x="${i*bw}" y="0" width="${bw}" height="${Hh}" fill="transparent"/>${v==null?`<rect x="${cx-Math.max(1,bw*.3)}" y="${Hh-pb-2}" width="${Math.max(2,bw*.6)}" height="2" style="fill:var(--s3)"/>`:`<rect x="${cx-Math.max(1,bw*.32)}" y="${Hh-pb-h}" width="${Math.max(2,bw*.64)}" height="${h}" rx="${Math.min(4,bw*.3)}" style="fill:var(--strain)" opacity="${v>=tgt?1:.45}"/>`}</g>`}).join('');
+ const gl=`<line x1="0" x2="${W}" y1="${y(tgt)}" y2="${y(tgt)}" stroke="rgba(255,255,255,.25)" stroke-dasharray="3 4"/>`;
+ const lab=n<=7?list.map((x,i)=>`<text x="${(i+.5)*bw}" y="${Hh-5}" text-anchor="middle">${new Date(x.date+'T12:00').toLocaleDateString([],{weekday:'narrow'})}</text>`).join('')
+  :[0,Math.floor(n/2),n-1].map((i,j)=>`<text x="${j===0?0:j===2?W:(i+.5)*bw}" y="${Hh-5}" text-anchor="${['start','middle','end'][j]}">${new Date(list[i].date+'T12:00').toLocaleDateString([],{month:'short',day:'numeric'})}</text>`).join('');
+ return `<svg class="chart" viewBox="0 0 ${W} ${Hh}" width="100%" style="display:block">${gl}${bars}${lab}</svg>`;
+}
+let strainRange=30;
+function sheetStrainHistory(){
+ const tgt=+S.settings.strainTarget||12;let prog=null;
+ const paint=()=>{
+  const list=strainHist(strainRange),known=list.filter(x=>x.strain!=null),avg=known.length?known.reduce((a,x)=>a+x.strain,0)/known.length:null;
+  const top=known.reduce((m,x)=>!m||x.strain>m.strain?x:m,null),hit=known.filter(x=>x.strain>=tgt).length;
+  const bands=[['Light',0,10],['Moderate',10,14],['Strenuous',14,18],['All out',18,22]].map(([n,lo,hi])=>({n,c:known.filter(x=>x.strain>=lo&&x.strain<hi).length}));
+  const prev=strainHist(strainRange*2).slice(0,strainRange).filter(x=>x.strain!=null),pavg=prev.length>=3?prev.reduce((a,x)=>a+x.strain,0)/prev.length:null;
+  const miss=list.length-known.length;
+  openSheet(`<h2>Strain history</h2>
+  <div class="seg" style="margin-bottom:14px">${[7,30,90].map(d=>`<button class="${strainRange===d?'on':''}" data-r="${d}">${d} days</button>`).join('')}</div>
+  <div class="tiles">${tile(fmtStrain(avg)+'<small>avg</small>',avg==null?'No strain saved yet':`${strainBand(avg).n} on average${pavg!=null?` · ${avg>=pavg?'up':'down'} ${Math.abs(avg-pavg).toFixed(1)} from the ${strainRange} days before`:''}`,avg!=null?'var(--strain)':'')}${tile(top?fmtStrain(top.strain):'--',top?'highest day · '+dayLabel(top.date):'highest day')}${tile(`${hit}<small>/ ${known.length}</small>`,`days at or over your target (${tgt})`)}</div>
+  ${strainHistChart(list,tgt)}
+  <div class="tiny muted" style="margin:4px 0 14px">${prog?`Filling in missing days from Google Health… ${prog[0]} of ${prog[1]}`:miss?`${miss} ${miss===1?'day has':'days have'} no strain${S.settings.connected&&!S.settings.demo?'':' (connect Google Health to fill them in)'}`:'Tap a bar for that day'} · dashed line = target</div>
+  <div class="bandbar" aria-hidden="true" style="height:auto">${bands.map(b=>`<i style="flex:${Math.max(b.c,.0001)};${b.c?'background:var(--strain);opacity:'+(.35+bands.indexOf(b)*.2):''}"></i>`).join('')}</div>
+  <div class="row tiny muted" style="justify-content:space-between;margin-bottom:16px">${bands.map(b=>`<span>${b.n} ${b.c}</span>`).join('')}</div>
+  <h3 class="sec">Days</h3><div class="list">${known.slice().reverse().map(x=>`<div class="li tap" data-a="day" data-d="${x.date}"><div class="m"><div class="t">${dayLabel(x.date)}</div><div class="s">${strainBand(x.strain).n}</div></div><div class="r num" style="${x.strain>=tgt?'color:var(--strain)':''}">${fmtStrain(x.strain)}<small>strain</small></div><span class="chev">›</span></div>`).join('')||'<div class="muted small">No days yet</div>'}</div>
+  <div style="height:12px"></div><div class="row" style="gap:8px"><button class="btn ghost" style="flex:1" id="sttoday">Today's strain</button><button class="btn" style="flex:1" data-close>Close</button></div>`,r=>{
+   r.querySelector('[data-close]').onclick=closeSheet;r.querySelector('#sttoday').onclick=sheetStrain;
+   r.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{strainRange=+b.dataset.r;paint();fill()})});
+ };
+ const fill=()=>{if(strainFilling)return;fillStrain(strainRange,(a,b)=>{prog=[a,b];if($('#sheet').classList.contains('on')&&$('#sheet').querySelector('#sttoday'))paint()}).then(n=>{prog=null;if(n&&$('#sheet').querySelector('#sttoday'))paint()})};
+ paint();fill();
+}
 // Last 7 days of strain (today live, earlier days saved at each sync)
 function strainWeek(){const h=H(),t=dkey(new Date());return [...Array(7)].map((_,i)=>{const d=dkey(addDays(new Date(),i-6));
  if(d===t)return{date:d,strain:todayStrain().strain};const v=(h.demo?h.days:S.days||{})[d];return{date:d,strain:v&&v.strain!=null?v.strain:null}})}
@@ -1217,11 +1271,11 @@ function sheetStrain(){
  <div class="tiles">${tile(fmtStrain(st.strain)+'<small>/ 21</small>',b?`${b.n} today. ${b.d}`:'No heart rate yet today','var(--strain)')}${tile(tgt,'your daily target')}${tile(st.n?dur(st.z13):'--','moderate effort (zones 1 to 3)')}${tile(st.n?dur(st.z45):'--','hard effort (zones 4 to 5)')}${tile(avg!=null?fmtStrain(avg):'--','7-day average')}</div>
  <div class="bandbar" aria-hidden="true">${bands.map((x,i)=>`<i style="${i===bi?'background:var(--strain)':''}"></i>`).join('')}</div>
  <div class="row tiny muted" style="justify-content:space-between;margin-bottom:16px"><span>Light 0-9</span><span>Moderate 10-13</span><span>Strenuous 14-17</span><span>All out 18-21</span></div>
- <h3 class="sec">Last 7 days</h3>
+ <h3 class="sec"><span class="tap" id="sthist2">Last 7 days <span class="chev">›</span></span></h3>
  ${barChart(wk.map(x=>x.strain||0),wk.map(x=>new Date(x.date+'T12:00').toLocaleDateString([],{weekday:'short'})),tgt,'var(--strain)',wk.map(x=>x.date))}
  ${ws.length?`<h3 class="sec" style="margin-top:16px">Workouts today</h3><div class="list">${ws.map(w=>{const has=pts.some(x=>x.t>=w.start&&x.t<=w.end);return `<div class="li tap" data-a="wdetail" data-id="${esc(w.id)}"><div class="ic">${ico(typeIcon(w.type),'var(--acc)')}</div><div class="m"><div class="t">${esc(w.name||typeName(w.type))}</div><div class="s">${fmtT(w.start)} · ${dur((w.end-w.start)/60e3)}</div></div><div class="r num">${has?fmtStrain(workoutStrain(pts,w.start,w.end)):'--'}<small>strain</small></div><span class="chev">›</span></div>`}).join('')}</div>`:''}
  <div class="note" style="margin-top:14px">Strain is the load on your heart and lungs, on WHOOP's 0 to 21 scale. Pulse adds up every minute your heart rate is clearly above resting (more than 20% of the way from resting to max), weighting hard minutes much more (Banister training load), then puts it on a curve that gets harder to climb near the top. It is an estimate in the same style as WHOOP, not WHOOP's own formula, so numbers will not match a WHOOP strap exactly. Change your target in Settings.</div>
- <div style="height:12px"></div><button class="btn block" data-close>Close</button>`,r=>r.querySelector('[data-close]').onclick=closeSheet);
+ <div style="height:12px"></div><div class="row" style="gap:8px"><button class="btn ghost" style="flex:1" id="sthist">Strain history</button><button class="btn" style="flex:1" data-close>Close</button></div>`,r=>{r.querySelector('[data-close]').onclick=closeSheet;r.querySelector('#sthist').onclick=sheetStrainHistory;r.querySelector('#sthist2').onclick=sheetStrainHistory});
 }
 function sheetBodyAge(){
  const ba=bodyAge();
@@ -1306,7 +1360,7 @@ function sheetDay(d){
  const h=H(),st=(h.steps7||[]).find(x=>x.date===d),i=(h.steps7||[]).findIndex(x=>x.date===d),k=i>=0&&h.activeKcal7?h.activeKcal7[i]:null;
  const ws=allWorkouts().filter(w=>dkey(w.start)===d),fs=foodsOn(d),wt=allWeights().filter(w=>dkey(w.t)===d).pop();
  openSheet(`<h2>${dayLabel(d)}</h2><div class="small muted" style="margin:-10px 0 14px">${fmtD(d+'T12:00')}</div>
- <div class="tiles">${tile(st?fmtN(st.steps):'--','steps')}${tile(k!=null?fmtN(k):'--','active kcal')}${tile(fmtN(sumF(fs,'kcal')),'kcal eaten')}${tile(ws.length,'workouts')}${tile(dur(ws.reduce((a,w)=>a+(w.end-w.start)/60e3,0)),'exercise')}${tile(wt?kgToU(wt.kg).toFixed(1)+'<small>'+S.settings.unit+'</small>':'--','weight')}</div>
+ <div class="tiles">${(()=>{const v=strainHist(91).find(x=>x.date===d);return tile(v&&v.strain!=null?fmtStrain(v.strain):'--','strain'+(v&&v.strain!=null?' · '+strainBand(v.strain).n.toLowerCase():''),v&&v.strain!=null?'var(--strain)':'')})()}${tile(st?fmtN(st.steps):'--','steps')}${tile(k!=null?fmtN(k):'--','active kcal')}${tile(fmtN(sumF(fs,'kcal')),'kcal eaten')}${tile(ws.length,'workouts')}${tile(dur(ws.reduce((a,w)=>a+(w.end-w.start)/60e3,0)),'exercise')}${tile(wt?kgToU(wt.kg).toFixed(1)+'<small>'+S.settings.unit+'</small>':'--','weight')}</div>
  <div class="sec">Workouts</div>${workoutList(ws)}
  <div class="sec">Food</div>${fs.length?'<div class="list">'+fs.map(x=>`<div class="li"><div class="m"><div class="t">${esc(x.name)}</div><div class="s">${x.meal}</div></div><div class="r num">${fmtN(x.kcal)}<small>kcal</small></div></div>`).join('')+'</div>':'<div class="muted small">Nothing logged</div>'}
  <div style="height:14px"></div><div class="row" style="gap:8px"><button class="btn ghost" style="flex:1" id="gofood">Open food log</button><button class="btn" style="flex:1" data-close>Close</button></div>`,r=>{r.querySelector('[data-close]').onclick=closeSheet;r.querySelector('#gofood').onclick=()=>{foodDay=d;closeSheet();go('food');render()}});
