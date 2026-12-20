@@ -1290,7 +1290,24 @@ function tile(v,l,c){return `<div class="tile"><div class="v num" ${c?`style="co
 function zoneRows(secs){const tot=secs.reduce((a,b)=>a+b,0)||1;return ZONES.map((z,i)=>`<div class="zrow"><span class="n" style="color:${z.c}">${z.n}</span><div class="bar"><i style="width:${secs[i]/tot*100}%;background:${z.c}"></i></div><span class="m num">${secs[i]>=60?dur(secs[i]/60):Math.round(secs[i])+' s'} · ${Math.round(secs[i]/tot*100)}%</span></div>`).join('')}
 function findWorkout(id){return allWorkouts().find(w=>String(w.id)===String(id))}
 
+// Steps taken between t0 and t1, from Google Health's minute-by-minute steps (partial minutes counted proportionally)
+async function stepsFor(t0,t1,type){
+ if(S.settings.demo){const pm=/RUN/.test(type||'')?158:/WALK|HIK/.test(type||'')?108:/FOOT|SOCCER|FUTSAL|BASKET|TENNIS/.test(type||'')?85:/WEIGHT|STRENGTH/.test(type||'')?14:60;return Math.round((t1-t0)/60e3*pm)}
+ if(!S.settings.connected||!(await ensureToken()))return null;
+ const a=new Date(t0-60e3).toISOString(),b=new Date(t1).toISOString();
+ let pts;try{pts=await listAll('steps',`steps.interval.start_time >= "${a}" AND steps.interval.start_time < "${b}"`,5000)}
+ catch(e){try{pts=await listAll('steps',`steps.interval.civil_start_time >= "${dkey(t0)}"`,20000)}catch(e2){return null}}
+ let n=0,any=false;
+ pts.forEach(p=>{const x=p.steps||{},iv=x.interval||{},st=Date.parse(iv.startTime),en=Date.parse(iv.endTime)||st+60e3,c=+(x.count||deepNum(x,/count/i)||0);if(!st)return;
+  const ov=Math.min(en,t1)-Math.max(st,t0);if(ov<=0)return;any=true;n+=c*Math.min(1,ov/Math.max(1,en-st))});
+ return any?Math.round(n):0;
+}
 async function sheetWorkoutDetail(w){
+ let stp=w.steps!=null?+w.steps:null,stpLoading=stp==null;
+ const stepsTile=()=>{const mm=(w.end-w.start)/60e3,c=stp!=null&&stp>0&&mm>0?Math.round(stp/mm):null;return `<div class="tile" id="wsteps"><div class="v num">${stp!=null?fmtN(stp):stpLoading?'…':'--'}</div><div class="l">steps${c?` · ${c} a minute`:stpLoading?' (loading)':''}</div></div>`};
+ if(stpLoading)stepsFor(w.start,w.end,w.type).then(v=>{stpLoading=false;stp=v;
+   if(v>0&&Date.now()-w.end>30*60e3){const o=S.workouts.find(x=>x.id===w.id);if(o){o.steps=v;save()}} // wait 30 min so the Fitbit has synced
+   const el=document.querySelector('#sheet.on #wsteps');if(el)el.outerHTML=stepsTile()}).catch(()=>{stpLoading=false;const el=document.querySelector('#sheet.on #wsteps');if(el)el.outerHTML=stepsTile()});
  const m=(w.end-w.start)/60e3, src=w.local?(w.live?'Recorded live in Pulse':w.detected?'Detected by Pulse':'Logged manually'):'Recorded by Fitbit';
  const render_=(hs,loading)=>{
   const kcal=w.kcal||(hs&&hs.kcal)||0, pace=w.distanceKm?(m/w.distanceKm):null;
@@ -1298,7 +1315,7 @@ async function sheetWorkoutDetail(w){
   <div class="tiles">${tile(dur(m),'duration')}${tile(hs&&hs.n?fmtStrain(workoutStrain(hs.pts,w.start,w.end)):'--','strain (0 to 21)',hs&&hs.n?'var(--strain)':'')}${tile(fmtN(kcal)+'<small>kcal</small>','calories'+(w.kcal?'':' (est.)'))}
   ${tile(hs&&hs.avg?hs.avg:(w.avgHR||'--'),'avg bpm',hs&&hs.avg?zoneOf(hs.avg).c:'')}${tile(hs&&hs.max?hs.max:'--','max bpm',hs&&hs.max?zoneOf(hs.max).c:'')}
   ${tile(hs&&hs.min?hs.min:'--','min bpm')}${tile(hs&&hs.n?hs.load:'--',hs&&hs.n?'load · '+loadLabel(hs.load):'training load')}
-  ${w.distanceKm?tile(w.distanceKm.toFixed(2)+'<small>km</small>','distance')+tile(`${Math.floor(pace)}:${pad(Math.round(pace%1*60))}`,'pace /km'):''}${w.steps?tile(fmtN(w.steps),'steps'):''}</div>`;
+  ${w.distanceKm?tile(w.distanceKm.toFixed(2)+'<small>km</small>','distance')+tile(`${Math.floor(pace)}:${pad(Math.round(pace%1*60))}`,'pace /km'):''}${stepsTile()}</div>`;
   if(loading) x+=`<div class="loading">Loading heart rate from Google Health…</div>`;
   else if(hs&&hs.n>1) x+=`<div class="sec" style="margin-top:4px">Heart rate <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">· drag to inspect</span></div>${hrChart(hs.pts,[],0,w.start,w.end,160,true)}<div class="sec">Time in zones</div>${zoneRows(hs.secs)}`;
   else if(hs&&hs.needAuth) x+=`<div class="note">Your Google sign-in has expired, so heart rate can't load.</div><button class="btn primary block" id="wauth" style="margin-bottom:6px">Reconnect Google to load heart rate</button>`;
@@ -1309,7 +1326,7 @@ async function sheetWorkoutDetail(w){
   openSheet(x,r=>{r.querySelector('[data-close]').onclick=closeSheet;
    const au=r.querySelector('#wauth'); if(au) au.onclick=async()=>{try{if(await connectGoogle(false))sheetWorkoutDetail(w)}catch(e){toast(e.message)}};
    const d=r.querySelector('#wdel'); if(d) d.onclick=()=>{S.workouts=S.workouts.filter(o=>o.id!==w.id);save();closeSheet();render();toast('Removed from Pulse')};
-   const a=r.querySelector('#wask'); if(a) a.onclick=()=>{closeSheet();go('coach');sendAsk(`Review my ${typeName(w.type)} on ${fmtD(w.start)} ${fmtT(w.start)}: ${dur(m)}, ${kcal} kcal${hs&&hs.avg?`, avg HR ${hs.avg}, max ${hs.max}, training load ${hs.load}, time in zones: ${ZONES.map((z,i)=>z.n+' '+Math.round(hs.secs[i]/60)+'min').join(', ')}`:''}. How did it go and what should I do next?`)};
+   const a=r.querySelector('#wask'); if(a) a.onclick=()=>{closeSheet();go('coach');sendAsk(`Review my ${typeName(w.type)} on ${fmtD(w.start)} ${fmtT(w.start)}: ${dur(m)}, ${kcal} kcal${stp?`, ${stp} steps`:''}${hs&&hs.avg?`, avg HR ${hs.avg}, max ${hs.max}, training load ${hs.load}, time in zones: ${ZONES.map((z,i)=>z.n+' '+Math.round(hs.secs[i]/60)+'min').join(', ')}`:''}. How did it go and what should I do next?`)};
   });
  };
  if(w.hr&&w.hr.length>1){const pts=w.hr.map(x=>({t:x[0],bpm:x[1]}));render_(hrStats(pts,w.start,w.end));return}
@@ -1319,9 +1336,10 @@ async function sheetWorkoutDetail(w){
 async function sheetDetected(t0,t1){
  const pts=(H().hr||[]); const hs=hrStats(pts,t0,t1),m=(t1-t0)/60e3;
  openSheet(`<div class="dhead"><div class="ic">${ico('bolt','var(--acc)')}</div><div><h2>Detected activity</h2><div class="small muted">${fmtD(t0)} · ${fmtT(t0)}–${fmtT(t1)}</div></div></div>
- <div class="tiles">${tile(dur(m),'duration')}${tile(hs.n?fmtStrain(workoutStrain(pts,t0,t1)):'--','strain (0 to 21)',hs.n?'var(--strain)':'')}${tile(hs.kcal+'<small>kcal</small>','calories (est.)')}${tile(hs.load,'load · '+loadLabel(hs.load))}${tile(hs.avg||'--','avg bpm',hs.avg?zoneOf(hs.avg).c:'')}${tile(hs.max||'--','max bpm',hs.max?zoneOf(hs.max).c:'')}${tile(hs.min||'--','min bpm')}</div>
+ <div class="tiles">${tile(dur(m),'duration')}${tile(hs.n?fmtStrain(workoutStrain(pts,t0,t1)):'--','strain (0 to 21)',hs.n?'var(--strain)':'')}${tile(hs.kcal+'<small>kcal</small>','calories (est.)')}<div class="tile" id="dsteps"><div class="v num">…</div><div class="l">steps</div></div>${tile(hs.load,'load · '+loadLabel(hs.load))}${tile(hs.avg||'--','avg bpm',hs.avg?zoneOf(hs.avg).c:'')}${tile(hs.max||'--','max bpm',hs.max?zoneOf(hs.max).c:'')}${tile(hs.min||'--','min bpm')}</div>
  ${hs.n>1?hrChart(hs.pts,[],0,t0,t1,150,true):''}<div class="sec">Time in zones</div>${zoneRows(hs.secs)}
  <div class="row" style="gap:8px;margin-top:14px"><button class="btn ghost" style="flex:1" id="nw">Not a workout</button><button class="btn primary" style="flex:1" id="lg">Log it</button></div>`,r=>{
+  stepsFor(t0,t1,'WORKOUT').then(v=>{const el=r.querySelector('#dsteps');if(el)el.innerHTML=`<div class="v num">${v!=null?fmtN(v):'--'}</div><div class="l">steps${v>0?` · ${Math.round(v/m)} a minute`:''}</div>`}).catch(()=>{});
   r.querySelector('#lg').onclick=()=>sheetWorkout({start:t0,end:t1,kcal:hs.kcal,detected:true,type:'WORKOUT'});
   r.querySelector('#nw').onclick=()=>{S.dismissed.push(Math.round(t0/60e3));save();closeSheet();render();toast('Hidden')}});
 }
