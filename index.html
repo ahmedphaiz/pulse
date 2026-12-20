@@ -408,7 +408,7 @@ function demoHealth(){
  const days={},nights={};for(let i=1;i<=13;i++){const d=dkey(addDays(t0,-i));const tr=[38,96,22,128,61,84,30,110,45,70,25,102,58][i-1];days[d]={T:tr,strain:Math.round(strainOf(tr)*10)/10,z13:[22,48,10,35,30,52,12,40,25,30,8,45,28][i-1],z45:[0,14,0,30,4,6,0,22,2,8,0,18,3][i-1]};
   const bed=+addDays(t0,-i+1)-(30+Math.round(r()*55))*60e3,m=380+Math.round(r()*95);nights[dkey(addDays(t0,-i+1))]={minutes:m,start:bed,end:bed+(m+25)*60e3}}
  nights[dkey(t0)]={minutes:412,start:+t0-37*60e3,end:+t0+6.4*3600e3};
- return {demo:true,days,nights,hr,steps7,exercises:ex,sleep:{minutes:412,start:+t0-37*60e3,end:+t0+6.4*3600e3,deep:68,rem:91,light:224,awake:29},restingHR:58,weights:w,activeKcal7:steps7.map(s=>Math.round(s.steps*.045)),fetched:Date.now()};
+ return {demo:true,days,nights,hr,steps7,exercises:ex,sleep:{minutes:412,start:+t0-37*60e3,end:+t0+6.4*3600e3,deep:68,rem:91,light:224,awake:29},restingHR:58,vo2Hist:(()=>{const o=[];let v=51.8;for(let i=88;i>=0;i-=3){v+=(r()-.38)*.4;o.push({date:dkey(addDays(t0,-i)),v:Math.round(v*10)/10,level:'GOOD',est:false})}return o})(),weights:w,activeKcal7:steps7.map(s=>Math.round(s.steps*.045)),fetched:Date.now()};
 }
 function H(){ if(S.settings.demo) { if(!H._d||Date.now()-H._d.fetched>60e3) H._d=demoHealth(); return H._d } return S.health||{hr:[],steps7:[],exercises:[],sleep:null,restingHR:null,weights:[]} }
 
@@ -482,6 +482,8 @@ async function syncHealth(manual){
    S.sleepHist=S.sleepHist||{};all.forEach(x=>{const st=Date.parse(x.interval.startTime),en=Date.parse(x.interval.endTime),sm=x.summary||{},m=+(sm.minutesAsleep||0)||Math.round((en-st)/60e3);if(m<180)return;const k=dkey(en),o=S.sleepHist[k];if(!o||m>o.minutes)S.sleepHist[k]={minutes:m,start:st,end:en}});
    const last=all[0];if(last){const sm=last.summary||{},st={};(sm.stagesSummary||[]).forEach(x=>st[String(x.type).toLowerCase()]=+x.minutes);h.sleep={minutes:+(sm.minutesAsleep||0)||Math.round((Date.parse(last.interval.endTime)-Date.parse(last.interval.startTime))/60e3),start:Date.parse(last.interval.startTime),end:Date.parse(last.interval.endTime),deep:st.deep,rem:st.rem,light:st.light,awake:st.awake||+sm.minutesAwake||0}}}),
   job('Resting HR',async()=>{let pts;try{pts=await listAll('daily-resting-heart-rate',`daily_resting_heart_rate.date >= "${d7}"`,50)}catch(e){pts=await listAll('daily-resting-heart-rate','',50)}const v=pts.map(p=>deepNum(p.dailyRestingHeartRate,/beats|bpm/i)).filter(Boolean);if(v.length)h.restingHR=Math.round(v[v.length-1])}),
+  job('VO2 max',async()=>{const d90=dkey(addDays(now,-90));let pts;try{pts=await listAll('daily-vo2-max',`daily_vo2_max.date >= "${d90}"`,500)}catch(e){pts=await listAll('daily-vo2-max','',500)}
+   h.vo2Hist=pts.map(p=>{const x=p.dailyVo2Max||{},d=x.date||{};return{date:d.year?`${d.year}-${pad(d.month)}-${pad(d.day)}`:null,v:Math.round(+x.vo2Max*10)/10,level:x.cardioFitnessLevel||null,est:!!x.estimated}}).filter(x=>x.date&&x.v>0).sort((a,b)=>a.date<b.date?-1:1)}),
   job('Weight',async()=>{const since=addDays(now,-120).toISOString();const pts=await listAll('weight',`weight.sample_time.physical_time >= "${since}"`);h.weights=pts.map(p=>({t:Date.parse(p.weight.sampleTime.physicalTime),kg:+((deepNum(p.weight,/gram/i)||0)/1000).toFixed(2),remote:p.name,source:'fitbit'})).filter(x=>x.kg>0)}),
  ]);
  h.fetched=Date.now(); S.health=h; S.lastSync=Date.now(); syncing=false; recordDay(); save(); render();
@@ -676,6 +678,7 @@ function vToday(){
   <div class="card tap" style="margin:0" data-a="tab" data-t="food"><h3>Food <span class="chev">›</span></h3><div class="stat"><div class="v num">${fmtN(eaten)}<small>/ ${fmtN(s.kcalGoal)}</small></div><div class="l">kcal eaten</div></div><div class="bar" style="margin-top:10px"><i style="width:${Math.min(100,eaten/s.kcalGoal*100)}%;background:var(--fd)"></i></div></div>
   <div class="card tap" style="margin:0" data-a="bodyage">${(()=>{const ba=bodyAge();return `<h3>Body age <span class="chev">›</span></h3><div class="stat"><div class="v num">${ba.ready?ba.value.toFixed(1):'--'}<small>yrs</small></div><div class="l">${!ba.ready?'Needs resting heart rate':Math.abs(ba.diff)<0.5?'Same as your age':`${Math.abs(ba.diff).toFixed(1)} ${ba.diff<0?'younger':'older'} than ${ba.age}`}</div></div>`})()}</div>
  </div><div style="height:12px"></div>`;
+ {const o=vo2Now();html+=`<div class="card tap" data-a="vo2"><h3>VO₂ max <span class="chev">›</span></h3><div class="between"><div class="stat"><div class="v num">${o.value?(o.rough&&o.src==='fitbit'?'≈':'')+fmtVO2(o.value):'--'}<small>ml/kg/min</small></div><div class="l">${!o.value?'Needs resting heart rate':`${o.levelName} · fitness age ${Math.round(o.fa)}${o.src==='estimate'?' · estimate':''}`}</div></div></div><div class="bandbar" style="margin:10px 0 0" aria-hidden="true">${VO2LN.map((n,i)=>`<i style="${i===o.level?'background:var(--sl)':''}"></i>`).join('')}</div></div>`}
  const s7=h.steps7||[]; if(s7.length){const avg=s7.slice(0,6).reduce((a,b)=>a+b.steps,0)/Math.max(1,s7.slice(0,6).length);
   html+=`<div class="card"><h3><span class="tap" data-a="steps">Steps · 7 days <span class="chev">›</span></span><span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">avg ${fmtN(avg)}</span></h3>${barChart(s7.map(x=>x.steps),s7.map(x=>new Date(x.date+'T12:00').toLocaleDateString([], {weekday:'narrow'})),s.stepGoal,'var(--acc)',s7.map(x=>x.date))}<div class="tiny muted" style="margin-top:4px">Tap a day for details</div></div>`}
  html+=`<div class="card"><h3>Recent workouts <a data-a="tab" data-t="workouts">See all</a></h3>${workoutList(allWorkouts().slice(0,3))}</div>`;
@@ -769,7 +772,8 @@ Device: Fitbit Air (screenless tracker). ${s.demo?'NOTE: currently DEMO data, no
 Steps last 7 days: ${(h.steps7||[]).map(x=>`${x.date}: ${x.steps}`).join('; ')}
 Resting HR: ${restHR()} bpm. Workout HR zone threshold: ${hrThreshold()} bpm.
 Strain (0-21, WHOOP-style estimate) last 7 days: ${strainWeek().map(x=>`${x.date}: ${x.strain==null?'n/a':x.strain.toFixed(1)}`).join('; ')}. Daily target ${s.strainTarget||12}. Zone minutes this week: ${(z=>`${z.z13} moderate, ${z.z45} hard`)(weekZones())}.
-Body age (estimate): ${(b=>b.ready?`${b.value.toFixed(1)} vs real age ${b.age}; est. VO2max ${Math.round(b.vo2)}; contributions: ${b.items.filter(i=>i.ok).map(i=>`${i.label} ${i.yrs>0?'+':''}${i.yrs}y (${i.value})`).join(', ')}`:'not enough data')(bodyAge())}.
+Body age (estimate): ${(b=>b.ready?`${b.value.toFixed(1)} vs real age ${b.age}; VO2max ${Math.round(b.vo2)}; contributions: ${b.items.filter(i=>i.ok).map(i=>`${i.label} ${i.yrs>0?'+':''}${i.yrs}y (${i.value})`).join(', ')}`:'not enough data')(bodyAge())}.
+VO2 max: ${(o=>o.value?`${fmtVO2(o.value)} ml/kg/min (${o.src==='fitbit'?'Fitbit Cardio Fitness Score'+(o.rough?', estimate range':''):'Pulse estimate from heart rate'}), level ${o.levelName}, average for age ${Math.round(o.norm)}, fitness age ${Math.round(o.fa)}${o.hist.length>1?`; 90-day trend ${o.hist[0].v} to ${o.hist[o.hist.length-1].v}`:''}`:'unknown')(vo2Now())}.
 Last sleep: ${h.sleep?`${dur(h.sleep.minutes)} asleep (${fmtT(h.sleep.start)}–${fmtT(h.sleep.end)}), deep ${h.sleep.deep||'?'}m, REM ${h.sleep.rem||'?'}m, awake ${h.sleep.awake||'?'}m`:'unknown'}
 Workouts last 14 days: ${ws.length?ws.map(w=>`${dkey(w.start)} ${typeName(w.type)} ${Math.round((w.end-w.start)/60e3)}min ${w.kcal||'?'}kcal`).join('; '):'none'}
 Detected unlogged activity: ${sessions.map(x=>`${fmtD(x.start)} ${fmtT(x.start)} ${Math.round(x.min)}min avg ${x.avg}bpm`).join('; ')||'none'}${live?' | CURRENTLY appears to be exercising':''}
@@ -1132,14 +1136,46 @@ function fitnessAge(vo2,male){const t=VO2NORM[male?'male':'female'];
  if(vo2>=t[0][1])return Math.max(18,t[0][0]-(vo2-t[0][1])/((t[0][1]-t[1][1])/10));
  for(let i=1;i<t.length;i++)if(vo2>=t[i][1]){const[a0,v0]=t[i-1],[a1,v1]=t[i];return a0+(v0-vo2)/(v0-v1)*(a1-a0)}
  const n=t.length;return Math.min(90,t[n-1][0]+(t[n-1][1]-vo2)/((t[n-2][1]-t[n-1][1])/10))}
+// VO2 max: Fitbit's daily Cardio Fitness Score when it has one from the last 30 days, otherwise Pulse's heart-rate estimate (Uth method)
+const VO2LV=['POOR','FAIR','AVERAGE','GOOD','VERY_GOOD','EXCELLENT'],VO2LN=['Poor','Fair','Average','Good','Very good','Excellent'];
+function vo2Now(){
+ const s=S.settings,age=+s.age||30,male=s.sex!=='female',h=H(),hist=(h.vo2Hist||[]).slice().sort((a,b)=>a.date<b.date?-1:1);
+ const last=hist[hist.length-1],fresh=!!last&&(Date.now()-+new Date(last.date+'T12:00'))<30*864e5;
+ const rhr=h.restingHR||null,est=rhr?(male?15.3:14.5)*maxHR()/rhr:null,value=fresh?last.v:est,norm=normVO2(age,male);
+ let li=fresh&&last.level?VO2LV.indexOf(last.level):-1;
+ if(li<0&&value){const q=value/norm;li=q<.85?0:q<.95?1:q<1.05?2:q<1.15?3:q<1.25?4:5}
+ return {value,src:fresh?'fitbit':est?'estimate':null,rough:fresh?last.est:true,date:fresh?last.date:null,hist,norm,age,male,rhr,level:li,levelName:li>=0?VO2LN[li]:null,fa:value?fitnessAge(value,male):null};
+}
+const fmtVO2=v=>v==null?'--':(Math.round(v*10)/10).toFixed(Math.abs(v-Math.round(v))<.05?0:1);
+function vo2Chart(hist){
+ const W=chartW(),Hh=150,pl=4,pr=30,pt=12,pb=20;if(hist.length<2)return '';
+ const ts=hist.map(x=>+new Date(x.date+'T12:00')),t0=Math.min(...ts),t1=Math.max(...ts,t0+864e5),vs=hist.map(x=>x.v);
+ let lo=Math.min(...vs),hi=Math.max(...vs);const pv=Math.max(1,(hi-lo)*.2);lo-=pv;hi+=pv;
+ const x=t=>pl+(t-t0)/(t1-t0)*(W-pl-pr),y=v=>pt+(1-(v-lo)/(hi-lo))*(Hh-pt-pb);
+ const path=hist.map((d,i)=>(i?'L':'M')+x(ts[i]).toFixed(1)+','+y(d.v).toFixed(1)).join('');
+ const yt=[lo+pv,hi-pv].map(v=>`<text x="${W-2}" y="${y(v)+3}" text-anchor="end">${Math.round(v)}</text>`).join('');
+ const xt=[t0,t1].map((t,i)=>`<text x="${x(t)}" y="${Hh-4}" text-anchor="${i?'end':'start'}">${new Date(t).toLocaleDateString([],{month:'short',day:'numeric'})}</text>`).join('');
+ return `<svg class="chart" viewBox="0 0 ${W} ${Hh}" width="100%" style="display:block"><path d="${path}" fill="none" style="stroke:var(--sl)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${x(ts[ts.length-1])}" cy="${y(vs[vs.length-1])}" r="4" style="fill:var(--sl)"/>${yt}${xt}</svg>`;
+}
+function sheetVO2(){
+ const o=vo2Now(),hasF=o.hist.length>0;
+ const srcTxt=o.src==='fitbit'?`From your Fitbit${o.rough?' (estimate range)':''}, ${dayLabel(o.date).toLowerCase()}`:o.src==='estimate'?'Pulse estimate from your heart rate':'No data yet';
+ openSheet(`<h2>VO₂ max</h2>
+ <div class="tiles">${tile(o.value?(o.rough&&o.src==='fitbit'?'≈':'')+fmtVO2(o.value)+'<small>ml/kg/min</small>':'--',srcTxt,o.value?'var(--sl)':'')}${tile(o.levelName||'--','cardio fitness level')}${tile(Math.round(o.norm),'average at '+o.age)}${tile(o.fa?Math.round(o.fa):'--','fitness age')}</div>
+ <div class="bandbar" aria-hidden="true">${VO2LN.map((n,i)=>`<i style="${i===o.level?'background:var(--sl)':''}"></i>`).join('')}</div>
+ <div class="row tiny muted" style="justify-content:space-between;margin-bottom:16px"><span>Poor</span><span>Fair</span><span>Average</span><span>Good</span><span>Very good</span><span>Excellent</span></div>
+ ${o.hist.length>=2?`<h3 class="sec">Last 90 days</h3>${vo2Chart(o.hist)}`:''}
+ <div class="note" style="margin-top:14px">VO₂ max is how much oxygen your body can use at full effort, the best single number for cardio fitness. ${hasF?'Pulse shows Fitbit\'s Cardio Fitness Score. It gets more exact after runs with your phone\'s GPS; without them Fitbit gives an estimate range.':'Your Fitbit hasn\'t sent a Cardio Fitness Score yet, so Pulse estimates it from your max and resting heart rate (Uth method, about ±8%). It usually appears in the Fitbit app after a few days of wear and an outdoor run with GPS.'} Fitness age is the age at which your VO₂max is average (HUNT fitness study). Raise it with regular hard efforts (zones 4 to 5) like interval runs or futsal.</div>
+ <div style="height:12px"></div><button class="btn block" data-close>Close</button>`,r=>r.querySelector('[data-close]').onclick=closeSheet);
+}
 // Body age: your age, plus or minus years for cardio fitness and eight habits (Pulse's own weights, see METRICS.md)
 function bodyAge(){
  const s=S.settings,age=+s.age||30,male=s.sex!=='female',h=H(),items=[],mx=maxHR(),rhr=h.restingHR||null;
  const add=(label,value,target,yrs,ok)=>items.push({label,value,target,yrs:ok?Math.round(yrs*10)/10:0,ok});
- const vo2=rhr?(male?15.3:14.5)*mx/rhr:null;
+ const vo=vo2Now(),vo2=vo.value;
  // Half of the gap between fitness age and real age, capped at 7 years: the heart-rate estimate of VO2max has about ±8% error
  const fa=vo2?fitnessAge(vo2,male):null;
- add('Cardio fitness',vo2?`VO₂max about ${Math.round(vo2)} (resting ${rhr} bpm), fitness age ${Math.round(fa)}`:'Needs resting heart rate',`${Math.round(normVO2(age,male))} is average at ${age}`,vo2?Math.max(-7,Math.min(7,(fa-age)/2)):0,!!vo2);
+ add('Cardio fitness',vo2?(vo.src==='fitbit'?`VO₂max ${fmtVO2(vo2)} from Fitbit, fitness age ${Math.round(fa)}`:`VO₂max about ${Math.round(vo2)} (resting ${rhr} bpm), fitness age ${Math.round(fa)}`):'Needs resting heart rate',`${Math.round(normVO2(age,male))} is average at ${age}`,vo2?Math.max(-7,Math.min(7,(fa-age)/2)):0,!!vo2);
  const nights=sleepNights(14),avgS=nights.length?nights.reduce((a,n)=>a+n.minutes,0)/nights.length:null;
  add('Hours of sleep',avgS!=null?`${dur(avgS)} a night (${nights.length} ${nights.length===1?'night':'nights'})`:'No data','7 to 9 hours',avgS==null?0:avgS<360?1.5:avgS<420?0.75:avgS<=540?-0.5:0.5,avgS!=null);
  let sd=null;if(nights.length>=5){const mids=nights.map(n=>{const m=new Date((n.start+n.end)/2);let v=m.getHours()*60+m.getMinutes();return v<720?v+1440:v});const mu=mids.reduce((a,b)=>a+b,0)/mids.length;sd=Math.sqrt(mids.reduce((a,b)=>a+(b-mu)**2,0)/mids.length)}
@@ -1193,7 +1229,7 @@ function sheetBodyAge(){
  <div class="tiles">${tile(ba.ready?ba.value.toFixed(1)+'<small>yrs</small>':'--',!ba.ready?'Connect Google Health so Pulse has your resting heart rate':Math.abs(ba.diff)<0.5?`Same as your age (${ba.age})`:`${Math.abs(ba.diff).toFixed(1)} years ${ba.diff<0?'younger':'older'} than your age (${ba.age})`,ba.ready?(ba.diff<=0?'var(--acc)':'var(--hr)'):'')}</div>
  <h3 class="sec">What moves it</h3>
  <div class="tiles contrib nohero">${ba.items.map(i=>`<div class="tile"><div class="v num ${i.yrs<0?'good':i.yrs>0?'bad':''}">${!i.ok?'--':i.yrs===0?'0':(i.yrs>0?'+':'−')+Math.abs(i.yrs).toFixed(1)}<small>yrs</small></div><div class="l">${i.label}<small>${esc(i.value)} · target ${esc(i.target)}</small></div></div>`).join('')}</div>
- <div class="note">Body age starts from your real age. Cardio fitness counts most: Pulse estimates your VO₂max from your maximum and resting heart rate (Uth heart-rate ratio method) and finds the age at which that is average, using the HUNT fitness study of 4,600 healthy adults. Then sleep, steps, effort, strength and body size each add or take off up to 1.5 years (cardio fitness up to 7), based on public health guidelines (WHO activity, 7 to 9 hours of sleep). It follows the same idea as WHOOP Age, with Pulse's own weights. It is a motivation tool, not a medical test. BMI can read high for muscular athletes.</div>
+ <div class="note">Body age starts from your real age. Cardio fitness counts most: Pulse uses your Fitbit VO₂max (Cardio Fitness Score), or estimates it from your maximum and resting heart rate (Uth heart-rate ratio method) when Fitbit has none, and finds the age at which that is average, using the HUNT fitness study of 4,600 healthy adults. Then sleep, steps, effort, strength and body size each add or take off up to 1.5 years (cardio fitness up to 7), based on public health guidelines (WHO activity, 7 to 9 hours of sleep). It follows the same idea as WHOOP Age, with Pulse's own weights. It is a motivation tool, not a medical test. BMI can read high for muscular athletes.</div>
  <div style="height:12px"></div><button class="btn block" data-close>Close</button>`,r=>r.querySelector('[data-close]').onclick=closeSheet);
 }
 function tile(v,l,c){return `<div class="tile"><div class="v num" ${c?`style="color:${c}"`:''}>${v}</div><div class="l">${l}</div></div>`}
@@ -1337,6 +1373,7 @@ document.addEventListener('click',e=>{
  else if(a==='sleep') sheetSleep();
  else if(a==='strain') sheetStrain();
  else if(a==='bodyage') sheetBodyAge();
+ else if(a==='vo2') sheetVO2();
  else if(a==='startw') sheetStart();
  else if(a==='resume') openLive();
  else if(a==='wdetail'){const w=findWorkout(el.dataset.id);if(w)sheetWorkoutDetail(w)}
